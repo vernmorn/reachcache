@@ -3,7 +3,7 @@
 - 状态：Phase 0 交付物（蓝图已确认，待实施）
 - 日期：2026-12-30
 - 适用：基于 v0.1.1 完全重写，模块路径保持 `github.com/vernmorn/reachcache`
-- 兼容性：不保留旧 API；旧版本以 tag `v0.1.1` 形式留在 git 历史中
+- 兼容性：不保留旧 API；旧版本以 tag `v0.1.x` 形式留在 git 历史中
 
 ---
 
@@ -801,7 +801,7 @@ func NewEtcdResolver(cfg EtcdResolverConfig) (*EtcdResolver, error)
 | Phase 4 | 服务发现：`Resolver`/`Registrar`、Static、etcd（TLS/认证/键空间/revision watch/重连/注销） | 发现组件 + 测试 | 假 watch 状态机测试 + 可选真实 etcd 集成测试通过；服务名前缀隔离测试通过 |
 | Phase 5 | 收尾发布：文档/README、示例重写、基准报告、CI（race+vet+test）、CHANGELOG | 发布提交 | 全量 `go test -race ./...`、`go vet ./...`、示例构建运行通过；打 tag `v0.2.0` |
 
-实施在独立分支（如 `rewrite/v2`）进行；旧代码可从 tag `v0.1.1` 查看；`temp/risk-remediation` 分支的 44 项风险清单作为 11.2 的验收来源，WIP 代码不续写。Phase 1 开工时即可删除旧生产文件与旧测试（保持模块路径不变），避免两套 API 并存。
+实施在独立分支 `rewrite/v2` 进行；旧代码可从 tag `v0.1.1` / `v0.1.2` 查看；原 `temp/risk-remediation` 分支的 44 项风险清单已吸收进 11.2，该分支及其 WIP 代码已清理，不续写。Phase 1 开工时即可删除旧生产文件与旧测试（保持模块路径不变），避免两套 API 并存。
 
 ---
 
@@ -833,6 +833,6 @@ func NewEtcdResolver(cfg EtcdResolverConfig) (*EtcdResolver, error)
 ## 14. 发布与分支
 
 - 从 `main` 拉出 `rewrite/v2` 分支实施；完成 Phase 5 后合并回 `main` 并打 tag `v0.2.0`（破坏性版本，当前无外部使用者，无需兼容层）。
-- `v0.1.1` tag 保留可回溯；`temp/risk-remediation` 的风险文档内容已被本文档 11.2 吸收，合并后该分支可删除（是否删除由维护者决定）。
+- `v0.1.1` / `v0.1.2` tag 保留可回溯；`dev`、`temp/risk-remediation`、`hotfix/rename2lowercase` 等历史分支已清理，风险清单内容已吸收进本文档 11.2。
 - `README.md`、`DevFlow.md`、`store/README.md` 等文档在 Phase 5 按 v2 实际 API 与结构重写；旧文档不提前维护。
 - go.mod：保持 `go 1.26` 与模块路径；依赖保留 grpc、protobuf、etcd client v3；移除 `github.com/sirupsen/logrus`。
