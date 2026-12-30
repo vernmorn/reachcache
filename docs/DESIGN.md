@@ -1,6 +1,6 @@
 # ReachCache v2 设计文档
 
-- 状态：Phase 0 交付物（蓝图已确认，待实施）
+- 状态：已实施（v0.2.0）
 - 日期：2026-12-30
 - 适用：基于 v0.1.1 完全重写，模块路径保持 `github.com/vernmorn/reachcache`
 - 兼容性：不保留旧 API；旧版本以 tag `v0.1.x` 形式留在 git 历史中

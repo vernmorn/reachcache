@@ -18,7 +18,7 @@ func main() {
 		MaxBytes: 64 << 20,
 		TTL:      10 * time.Minute,
 		Getter: reachcache.GetterFunc(func(_ context.Context, key string) ([]byte, error) {
-			log.Printf("[source] loading %s", key)
+			fmt.Printf("[source] loading %s\n", key)
 			return []byte("profile:" + key), nil
 		}),
 	})

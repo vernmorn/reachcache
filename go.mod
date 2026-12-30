@@ -3,7 +3,6 @@ module github.com/vernmorn/reachcache
 go 1.26
 
 require (
-	github.com/sirupsen/logrus v1.9.4
 	go.etcd.io/etcd/api/v3 v3.7.0
 	go.etcd.io/etcd/client/v3 v3.7.0
 	google.golang.org/grpc v1.82.1
