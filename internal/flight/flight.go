@@ -81,6 +81,18 @@ func (g *Group) Do(ctx context.Context, key string, fn func(ctx context.Context)
 	return wait(ctx, c)
 }
 
+// Waiters reports how many callers are currently waiting on an in-flight call
+// for key, excluding the leader (which also waits in Do). It is intended for
+// diagnostics and deterministic synchronization in tests.
+func (g *Group) Waiters(key string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if c := g.calls[key]; c != nil {
+		return c.waiters
+	}
+	return 0
+}
+
 func wait(ctx context.Context, c *call) (any, error) {
 	select {
 	case <-c.done:
