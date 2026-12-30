@@ -654,6 +654,7 @@ type EtcdResolverConfig struct {
     Password    string
     AllowInsecure bool        // 显式允许明文 etcd（记录警告）
     LeaseTTL    time.Duration // 0 → 15s
+    Logger      *slog.Logger  // 可选；nil 不输出日志
 }
 
 func NewEtcdResolver(cfg EtcdResolverConfig) (*EtcdResolver, error)
