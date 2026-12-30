@@ -1,0 +1,36 @@
+syntax = "proto3";
+
+package reachcache.v1;
+
+option go_package = "github.com/vernmorn/reachcache/internal/proto;proto";
+
+service ReachCache {
+  rpc Get(GetRequest) returns (GetResponse);
+  rpc Set(SetRequest) returns (SetResponse);
+  rpc Delete(DeleteRequest) returns (DeleteResponse);
+}
+
+message GetRequest {
+  string group = 1;
+  string key = 2;
+}
+
+message GetResponse {
+  bytes value = 1;
+}
+
+message SetRequest {
+  string group = 1;
+  string key = 2;
+  bytes value = 3;
+  int64 ttl_ns = 4;
+}
+
+message SetResponse {}
+
+message DeleteRequest {
+  string group = 1;
+  string key = 2;
+}
+
+message DeleteResponse {}

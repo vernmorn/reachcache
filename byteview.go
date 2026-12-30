@@ -14,6 +14,12 @@ func NewByteView(b []byte) ByteView {
 	return ByteView{b: cloneBytes(b)}
 }
 
+// newByteViewOwned wraps a slice whose backing array is owned exclusively by
+// the ByteView (for example a freshly unmarshaled RPC response).
+func newByteViewOwned(b []byte) ByteView {
+	return ByteView{b: b}
+}
+
 // Len returns the number of bytes in the view.
 func (v ByteView) Len() int {
 	return len(v.b)

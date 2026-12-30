@@ -55,6 +55,16 @@ type groupStats struct {
 	forwardErrors atomic.Uint64
 }
 
+// groupRouter is the node-side routing/transport contract used by a Group
+// created through Node.NewGroup. Standalone Groups have a nil router.
+type groupRouter interface {
+	ownerFor(key string) (addr string, ok bool)
+	localAddr() string
+	peerGet(ctx context.Context, addr, group, key string) ([]byte, error)
+	peerSet(ctx context.Context, addr, group, key string, value []byte, ttl time.Duration) error
+	peerDelete(ctx context.Context, addr, group, key string) error
+}
+
 // Group is an isolated cache namespace with a local store, default TTL, data
 // source loader and statistics.
 type Group struct {
@@ -63,6 +73,7 @@ type Group struct {
 	getter Getter
 	store  store.Store
 	logger *slog.Logger
+	router groupRouter
 
 	flight flight.Group
 	guard  *loadGuard
@@ -97,6 +108,10 @@ type Group struct {
 // NewGroup validates cfg, creates the local store and returns a standalone
 // single-node Group.
 func NewGroup(cfg GroupConfig) (*Group, error) {
+	return newGroup(cfg, nil)
+}
+
+func newGroup(cfg GroupConfig, router groupRouter) (*Group, error) {
 	if !validGroupName(cfg.Name) {
 		return nil, fmt.Errorf("%w: group name %q must match [A-Za-z0-9._-]{1,128}", ErrInvalidConfig, cfg.Name)
 	}
@@ -113,6 +128,7 @@ func NewGroup(cfg GroupConfig) (*Group, error) {
 		ttl:        cfg.TTL,
 		getter:     cfg.Getter,
 		logger:     cfg.Logger,
+		router:     router,
 		guard:      newLoadGuard(),
 		baseCtx:    baseCtx,
 		baseCancel: baseCancel,
@@ -201,9 +217,48 @@ func normalizeContext(ctx context.Context) context.Context {
 	return ctx
 }
 
-// Get returns the value for key, loading it through the Getter on a local
-// miss. Concurrent misses for the same key share one load.
+func (g *Group) remoteOwner(key string) (string, bool) {
+	if g.router == nil {
+		return "", false
+	}
+	addr, ok := g.router.ownerFor(key)
+	if !ok || addr == "" || addr == g.router.localAddr() {
+		return "", false
+	}
+	return addr, true
+}
+
+// Get returns the value for key. In a cluster the request is forwarded to the
+// key's owner (one hop); otherwise it is served locally, loading through the
+// Getter on a miss. Concurrent misses for the same key share one load.
 func (g *Group) Get(ctx context.Context, key string) (ByteView, error) {
+	if g.closed.Load() {
+		return ByteView{}, ErrGroupClosed
+	}
+	if key == "" {
+		return ByteView{}, ErrKeyRequired
+	}
+	ctx = normalizeContext(ctx)
+
+	g.lifeMu.RLock()
+	defer g.lifeMu.RUnlock()
+	if g.closed.Load() {
+		return ByteView{}, ErrGroupClosed
+	}
+	if addr, remote := g.remoteOwner(key); remote {
+		g.stats.forwards.Add(1)
+		data, err := g.router.peerGet(ctx, addr, g.name, key)
+		if err != nil {
+			g.stats.forwardErrors.Add(1)
+			return ByteView{}, err
+		}
+		return newByteViewOwned(data), nil
+	}
+	return g.getLocal(ctx, key)
+}
+
+// getOwn is the owner-side local path used by RPC handlers. It never routes.
+func (g *Group) getOwn(ctx context.Context, key string) (ByteView, error) {
 	if g.closed.Load() {
 		return ByteView{}, ErrGroupClosed
 	}
@@ -385,14 +440,50 @@ func (g *Group) set(ctx context.Context, key string, value []byte, ttl time.Dura
 	if ttl < 0 {
 		return ErrInvalidTTL
 	}
-
-	bv := NewByteView(value)
+	ctx = normalizeContext(ctx)
 
 	g.lifeMu.RLock()
 	defer g.lifeMu.RUnlock()
 	if g.closed.Load() {
 		return ErrGroupClosed
 	}
+	if addr, remote := g.remoteOwner(key); remote {
+		g.stats.forwards.Add(1)
+		payload := cloneBytes(value)
+		if err := g.router.peerSet(ctx, addr, g.name, key, payload, ttl); err != nil {
+			g.stats.forwardErrors.Add(1)
+			return err
+		}
+		return nil
+	}
+	return g.setLocal(key, value, ttl)
+}
+
+// setOwn is the owner-side local path used by RPC handlers. It never routes.
+func (g *Group) setOwn(ctx context.Context, key string, value []byte, ttl time.Duration) error {
+	if g.closed.Load() {
+		return ErrGroupClosed
+	}
+	if key == "" {
+		return ErrKeyRequired
+	}
+	if ttl < 0 {
+		return ErrInvalidTTL
+	}
+	ctx = normalizeContext(ctx)
+
+	g.lifeMu.RLock()
+	defer g.lifeMu.RUnlock()
+	if g.closed.Load() {
+		return ErrGroupClosed
+	}
+	return g.setLocal(key, value, ttl)
+}
+
+// setLocal writes to the local store. Caller must hold lifeMu.RLock and have
+// checked closed/key/ttl.
+func (g *Group) setLocal(key string, value []byte, ttl time.Duration) error {
+	bv := NewByteView(value)
 
 	g.clearMu.RLock()
 	stripe := g.stripeFor(key)
@@ -408,7 +499,7 @@ func (g *Group) set(ctx context.Context, key string, value []byte, ttl time.Dura
 	return nil
 }
 
-// Delete removes key from the local cache. Deleting a missing key is not an
+// Delete removes key from its owner's cache. Deleting a missing key is not an
 // error.
 func (g *Group) Delete(ctx context.Context, key string) error {
 	if g.closed.Load() {
@@ -417,13 +508,46 @@ func (g *Group) Delete(ctx context.Context, key string) error {
 	if key == "" {
 		return ErrKeyRequired
 	}
+	ctx = normalizeContext(ctx)
 
 	g.lifeMu.RLock()
 	defer g.lifeMu.RUnlock()
 	if g.closed.Load() {
 		return ErrGroupClosed
 	}
+	if addr, remote := g.remoteOwner(key); remote {
+		g.stats.forwards.Add(1)
+		if err := g.router.peerDelete(ctx, addr, g.name, key); err != nil {
+			g.stats.forwardErrors.Add(1)
+			return err
+		}
+		return nil
+	}
+	return g.deleteLocal(key)
+}
 
+// deleteOwn is the owner-side local path used by RPC handlers. It never
+// routes.
+func (g *Group) deleteOwn(ctx context.Context, key string) error {
+	if g.closed.Load() {
+		return ErrGroupClosed
+	}
+	if key == "" {
+		return ErrKeyRequired
+	}
+	ctx = normalizeContext(ctx)
+
+	g.lifeMu.RLock()
+	defer g.lifeMu.RUnlock()
+	if g.closed.Load() {
+		return ErrGroupClosed
+	}
+	return g.deleteLocal(key)
+}
+
+// deleteLocal removes key from the local store. Caller must hold
+// lifeMu.RLock and have checked closed/key.
+func (g *Group) deleteLocal(key string) error {
 	g.clearMu.RLock()
 	stripe := g.stripeFor(key)
 	stripe.Lock()
